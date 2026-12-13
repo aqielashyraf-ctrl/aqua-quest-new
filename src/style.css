@@ -156,7 +156,7 @@ footer{position:relative;z-index:1;border-top:1px solid #ffffff18;padding:20px 0
 }
 
 /* On phones, show the cards one below the other */
-@media (max-width: 500px) {
+@media (max-width: 760px) {
   .home-layout .home-panels {
     display: grid !important;
     grid-template-columns: 1fr !important;
