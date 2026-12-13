@@ -1,0 +1,379 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Fish, Waves, Trophy, Users, Leaf, FlaskConical, Search, Volume2, ArrowLeft, RotateCcw, Sparkles, ShieldCheck, Clock3, Crown, Copy, LogIn, Plus, CheckCircle2 } from "lucide-react";
+import { db, firebaseReady, getPlayerId } from "./firebase";
+import { ref, get, set, update, onValue } from "firebase/database";
+
+const MODES = [
+  { id: "detective", title: "Fish Detective", subtitle: "Spot the clues. Identify the fish.", icon: Search, color: "violet", tag: "IDENTIFY" },
+  { id: "rescue", title: "Aquarium Rescue", subtitle: "Choose the safest action for fish.", icon: Leaf, color: "green", tag: "PROTECT" },
+  { id: "master", title: "Fish Master Challenge", subtitle: "Beat the clock and build a streak.", icon: Trophy, color: "gold", tag: "CHALLENGE" },
+  { id: "lab", title: "Breeding Lab", subtitle: "Learn how captive-bred fish are raised.", icon: FlaskConical, color: "blue", tag: "DISCOVER" }
+];
+
+const BASE_QUESTIONS = {
+  detective: [
+    { q: "A fish was born and raised in a controlled aquarium facility. How is it classified?", a: ["Wild-caught", "Captive-bred", "Reef-collected"], correct: 1, why: "Captive-bred fish are produced and raised in managed breeding facilities." },
+    { q: "Which clue may suggest a fish is wild-caught?", a: ["Its origin is documented as a natural habitat", "It was bred in a hatchery", "It was raised for generations in tanks"], correct: 0, why: "Wild-caught means the fish was collected from its natural habitat. Ask for reliable origin records." },
+    { q: "Can appearance alone always prove whether a fish is wild-caught or captive-bred?", a: ["Yes, always", "No, origin records are important", "Only the colour proves it"], correct: 1, why: "Appearance is not reliable proof. Traceability and supplier records are important." },
+    { q: "What does 'captive-bred' mean?", a: ["Caught in a river", "Born and raised under human care", "Moved from one ocean to another"], correct: 1, why: "Captive-bred fish are bred and raised under human care." },
+    { q: "Which question should a responsible buyer ask a seller?", a: ["What is the fish's documented source?", "Can I take it without a bag?", "Can I release it into a local river?"], correct: 0, why: "Ask sellers for clear, verifiable information about the fish's source." }
+  ],
+  rescue: [
+    { q: "A friend wants to release an unwanted aquarium fish into a nearby river. What should you advise?", a: ["Release it at night", "Never release aquarium fish; seek a responsible rehoming option", "Move it to a pond"], correct: 1, why: "Released aquarium fish can harm local ecosystems. Contact an aquarium shop or responsible rehoming group." },
+    { q: "A new fish is being added to an established aquarium. What is a safer first step?", a: ["Quarantine and observe it", "Add it immediately", "Stop feeding all fish"], correct: 0, why: "Quarantine helps observe new arrivals and reduce the spread of disease." },
+    { q: "What is a good sign of responsible fish keeping?", a: ["Suitable tank size and water quality", "Keeping as many fish as possible", "Changing all water randomly"], correct: 0, why: "Appropriate space, filtration and stable water conditions support fish welfare." },
+    { q: "A seller cannot explain where a fish came from. What is the best response?", a: ["Buy it anyway", "Ask for traceable sourcing information before buying", "Assume it is captive-bred"], correct: 1, why: "Responsible purchasing depends on transparent, verifiable sourcing." },
+    { q: "Why should aquarium water and animals never be dumped into natural waterways?", a: ["It can spread organisms or disease", "It makes fish grow faster", "It improves river colour"], correct: 0, why: "Aquarium releases can introduce non-native species, parasites or pathogens." }
+  ],
+  master: [
+    { q: "Which term describes fish collected from their natural environment?", a: ["Captive-bred", "Wild-caught", "Hatchery-raised"], correct: 1, why: "Wild-caught fish are collected from natural habitats." },
+    { q: "Which record helps buyers check a fish's origin?", a: ["Traceability or supplier documentation", "The colour of its bag", "The shop's music playlist"], correct: 0, why: "Documentation helps verify where fish came from." },
+    { q: "What is one possible benefit of captive-breeding ornamental fish?", a: ["It can reduce collection pressure on wild populations", "It guarantees zero environmental impact", "It means care is unnecessary"], correct: 0, why: "Responsible captive-breeding can reduce demand for wild collection, though good welfare standards still matter." },
+    { q: "Does captive-bred automatically mean the fish was raised responsibly?", a: ["Yes, always", "No, husbandry and welfare still matter", "Only if it is brightly coloured"], correct: 1, why: "Captive-bred fish still need good water quality, space, nutrition and care." },
+    { q: "What is the most responsible way to choose an ornamental fish?", a: ["Choose only the cheapest", "Check source, health and care requirements", "Choose the rarest fish"], correct: 1, why: "Consider traceable sourcing, health, suitability and long-term care." }
+  ],
+  lab: [
+    { q: "What is a hatchery?", a: ["A facility where aquatic animals are bred and raised", "A natural coral reef", "A fish transport bag"], correct: 0, why: "Hatcheries provide controlled conditions for breeding and early rearing." },
+    { q: "Why do breeders monitor water quality?", a: ["To support fish health and development", "To change fish species", "To make fish wild-caught"], correct: 0, why: "Stable, suitable water conditions are essential for fish health." },
+    { q: "What is selective breeding?", a: ["Choosing parent fish for desired inherited traits", "Catching fish with a net", "Releasing fish into a river"], correct: 0, why: "Selective breeding involves choosing broodstock for traits across generations." },
+    { q: "Which statement about captive-bred fish is correct?", a: ["They are born and raised under human care", "They are always found in coral reefs", "They never need acclimatisation"], correct: 0, why: "Captive-bred describes their origin, not a guarantee that no care is needed." },
+    { q: "What should a responsible breeder prioritise?", a: ["Fish health, welfare and suitable conditions", "Maximum production at any cost", "Releasing extra fish into waterways"], correct: 0, why: "Good breeding practices put health and welfare first." }
+  ]
+};
+
+
+const EXTRA_QUESTIONS = {
+  detective: {
+    easy: [
+      { q: "Which source is most useful for checking whether a fish was captive-bred?", a: ["A seller's guess", "A hatchery or supplier record", "Its tank colour"], correct: 1, why: "Reliable records help trace a fish's origin." },
+      { q: "A fish collected from a lake is usually described as…", a: ["Wild-caught", "Captive-bred", "Hatchery-born"], correct: 0, why: "Wild-caught fish come from natural habitats." },
+      { q: "What does a clear supply-chain record help show?", a: ["The fish's journey and source", "The fish's favourite food", "The aquarium's colour"], correct: 0, why: "Traceability records help buyers check origin." },
+      { q: "Where are captive-bred ornamental fish produced?", a: ["In a hatchery or breeding facility", "Only in the open sea", "In a fishing market"], correct: 0, why: "Captive-bred fish are produced under managed care." },
+      { q: "What should you do if a fish's origin is unclear?", a: ["Assume it is captive-bred", "Ask for reliable proof", "Ignore the question"], correct: 1, why: "Ask for clear, verifiable sourcing information." }
+    ],
+    medium: [
+      { q: "A seller provides a farm name but no records linking the fish to that farm. What is the best conclusion?", a: ["The origin is fully verified", "More traceability evidence is needed", "The fish must be wild-caught"], correct: 1, why: "A farm name alone may not prove the origin of a particular shipment." },
+      { q: "Why can two fish of the same species have different origins?", a: ["One may be collected and the other bred", "Their colours decide their origin", "Their size always decides their origin"], correct: 0, why: "Species identity does not determine whether an individual fish was wild-caught or captive-bred." },
+      { q: "Which evidence is strongest when checking a shipment's origin?", a: ["A verbal promise only", "Consistent supplier and shipment documentation", "A social media photo"], correct: 1, why: "Consistent documentation is more useful for tracing a shipment." },
+      { q: "Why should buyers be careful with labels such as 'tank-raised'?", a: ["The term may not explain the full life history", "It always means wild-caught", "It proves the fish is disease-free"], correct: 0, why: "Ask what the seller means and request details of the fish's actual origin." },
+      { q: "A batch contains fish from several sources. What should responsible records do?", a: ["Combine them under one unverified origin", "Keep the sources distinguishable", "Remove the source information"], correct: 1, why: "Separate records preserve traceability for each source." }
+    ],
+    hard: [
+      { q: "A supplier's invoice says 'captive-bred', but the hatchery cannot confirm the batch. What is the most defensible action?", a: ["Treat the claim as verified", "Pause the claim and seek batch-level evidence", "Change the label to wild-caught"], correct: 1, why: "Origin claims should be supported by evidence linked to the actual batch." },
+      { q: "Why is chain-of-custody information valuable in ornamental fish trade?", a: ["It links each transfer to the documented source", "It proves every fish has identical genetics", "It replaces health checks"], correct: 0, why: "Chain-of-custody records help maintain traceability through transfers." },
+      { q: "Which statement best distinguishes origin from welfare?", a: ["Captive-bred origin guarantees excellent welfare", "Origin describes where/how produced; welfare describes care conditions", "Wild-caught fish never need welfare assessment"], correct: 1, why: "Origin and welfare are related considerations but are not interchangeable." },
+      { q: "A fish is bred in captivity but its parent stock was wild-collected. What should sourcing information communicate?", a: ["Only the retail shop name", "The breeding origin and relevant parent-stock context", "That it is automatically impact-free"], correct: 1, why: "Transparent sourcing can include relevant information about broodstock and production." },
+      { q: "What is the main weakness of identifying origin by appearance alone?", a: ["Appearance can vary and is not reliable proof of provenance", "All captive-bred fish look identical", "Wild-caught fish have no colour"], correct: 0, why: "Visual traits cannot replace reliable origin documentation." }
+    ]
+  },
+  rescue: {
+    easy: [
+      { q: "What should you check before adding a new fish to an aquarium?", a: ["Tank compatibility and water conditions", "Only its colour", "Whether it is the smallest fish"], correct: 0, why: "Compatibility and suitable water conditions help protect fish." },
+      { q: "What is quarantine used for?", a: ["Observing new fish before introduction", "Making fish change species", "Increasing the number of fish"], correct: 0, why: "Quarantine helps monitor health and reduce disease risk." },
+      { q: "What should you do with unwanted aquarium fish?", a: ["Release them into a stream", "Find a responsible rehoming option", "Flush them away"], correct: 1, why: "Never release aquarium animals into natural waterways." },
+      { q: "Which is important for fish welfare?", a: ["Clean, suitable water", "Crowded conditions", "No filtration in every tank"], correct: 0, why: "Good water quality is essential for fish health." },
+      { q: "If fish are gasping at the surface, what should you do?", a: ["Check water quality and oxygenation promptly", "Add more fish", "Turn off all equipment"], correct: 0, why: "Gasping can signal an urgent water-quality or oxygen problem." }
+    ],
+    medium: [
+      { q: "A new fish shows unusual spots after arrival. What is the safest response?", a: ["Place it straight into the display tank", "Keep it isolated and seek suitable advice", "Share its water with other tanks"], correct: 1, why: "Isolation helps prevent possible disease from spreading." },
+      { q: "Why should aquarium water changes be planned rather than random?", a: ["To avoid sudden changes that can stress fish", "To make the water colourful", "To remove the need for testing"], correct: 0, why: "Stable water conditions help reduce stress." },
+      { q: "Two fish species have very different water requirements. What should you do?", a: ["Keep them together regardless", "Check compatibility before housing them together", "Choose based only on price"], correct: 1, why: "Fish should only be housed together when their needs are compatible." },
+      { q: "A tank filter stops working. What is the priority?", a: ["Restore suitable filtration and monitor water quality", "Feed extra food", "Add untreated water from a river"], correct: 0, why: "Filtration supports water quality; respond promptly and monitor conditions." },
+      { q: "Why is overfeeding harmful?", a: ["Uneaten food can degrade water quality", "It guarantees stronger immunity", "It removes waste from the tank"], correct: 0, why: "Excess food can break down and contribute to poor water quality." }
+    ],
+    hard: [
+      { q: "A quarantine tank has limited biological filtration. What should the keeper do?", a: ["Monitor water parameters closely and manage waste", "Assume the water is safe", "Add many fish at once"], correct: 0, why: "Quarantine systems still need careful water-quality management." },
+      { q: "After a suspected disease outbreak, why is moving equipment between tanks risky?", a: ["It may transfer pathogens unless properly cleaned", "It changes the fish species", "It improves traceability"], correct: 0, why: "Shared equipment can spread disease between systems." },
+      { q: "A fish is repeatedly bullied despite adding hiding places. What is the responsible next step?", a: ["Assess compatibility and separate fish if needed", "Wait until injuries occur", "Reduce water testing"], correct: 0, why: "Persistent aggression may require separation to protect welfare." },
+      { q: "Why should treatment decisions consider the species and water parameters?", a: ["Treatments can have different effects and safety limits", "All fish respond identically", "Water parameters do not matter"], correct: 0, why: "Species sensitivity and water conditions affect treatment safety." },
+      { q: "A community tank has a sudden ammonia reading. What is the best priority?", a: ["Take prompt corrective action and retest water", "Add more livestock", "Stop filtration"], correct: 0, why: "Ammonia is harmful; respond quickly and verify that levels improve." }
+    ]
+  },
+  master: {
+    easy: [
+      { q: "Which fish is described as captive-bred?", a: ["One bred and raised under human care", "One caught from a reef", "One found in a river"], correct: 0, why: "Captive-bred fish are produced and raised under human care." },
+      { q: "What does a streak count in this game?", a: ["Consecutive correct answers", "The number of fish in a tank", "The room code"], correct: 0, why: "A streak rewards consecutive correct answers." },
+      { q: "What is a responsible first step before buying a fish?", a: ["Research its care needs", "Buy the rarest fish", "Choose without checking"], correct: 0, why: "Research helps ensure you can meet the fish's needs." },
+      { q: "Which document can help confirm fish origin?", a: ["Supplier records", "A decoration receipt", "A feeding spoon label"], correct: 0, why: "Supplier records can support traceability." },
+      { q: "Can captive-bred fish still need careful acclimatisation?", a: ["Yes", "No, never", "Only wild fish need it"], correct: 0, why: "All new fish need appropriate acclimatisation and care." }
+    ],
+    medium: [
+      { q: "Why is a fast answer not always the best decision in fish keeping?", a: ["Care decisions should be based on reliable information", "Speed guarantees accuracy", "Fish welfare is unimportant"], correct: 0, why: "Good decisions require checking the fish's needs and conditions." },
+      { q: "Which choice best balances purchase and long-term responsibility?", a: ["Choose a suitable, healthy fish with clear sourcing", "Choose only the cheapest fish", "Buy a fish without a suitable tank"], correct: 0, why: "Responsible ownership considers source, health and long-term care." },
+      { q: "What is one limitation of captive breeding as a conservation tool?", a: ["It does not automatically solve every trade or habitat issue", "It always harms wild populations", "It removes the need for welfare standards"], correct: 0, why: "Captive breeding can help, but its benefits depend on responsible practices and context." },
+      { q: "Why should a buyer compare care requirements before choosing between species?", a: ["Different species have different needs", "All ornamental fish need identical conditions", "Care depends only on colour"], correct: 0, why: "Species differ in water, diet, behaviour and space requirements." },
+      { q: "A seller cannot answer basic care questions. What should a careful buyer do?", a: ["Seek better information before purchasing", "Buy immediately", "Assume all fish are easy to keep"], correct: 0, why: "A buyer should understand the fish's needs before taking responsibility." }
+    ],
+    hard: [
+      { q: "A captive-bred fish is offered from a facility with poor husbandry. Which judgement is strongest?", a: ["Captive-bred status alone does not establish good welfare", "Captive-bred means welfare is guaranteed", "Origin makes health checks unnecessary"], correct: 0, why: "Production method and welfare quality must be assessed separately." },
+      { q: "A conservation claim says captive breeding always reduces wild collection. What is the best evaluation?", a: ["Check species, market effects and evidence before accepting the claim", "Accept it without evidence", "Assume it is always false"], correct: 0, why: "Conservation outcomes depend on the species and how the programme operates." },
+      { q: "Why might a buyer prefer a supplier with transparent records even if the price is higher?", a: ["Traceability supports informed and responsible purchasing", "Higher price proves perfect welfare", "Records make fish disease-proof"], correct: 0, why: "Transparency helps buyers evaluate sourcing claims; it does not replace welfare checks." },
+      { q: "Which approach is most scientifically sound when comparing wild-caught and captive-bred fish?", a: ["Consider evidence on origin, health, welfare and ecological context", "Assume one category is always better", "Judge only by appearance"], correct: 0, why: "A fair comparison considers multiple factors rather than relying on a single label." },
+      { q: "A fish has a verified captive-bred origin but arrives in poor condition. What should the buyer conclude?", a: ["The origin claim and current health are separate questions", "Captive-bred fish cannot be unhealthy", "The condition proves it was wild-caught"], correct: 0, why: "Verified origin does not guarantee the health of an individual fish." }
+    ]
+  },
+  lab: {
+    easy: [
+      { q: "What are broodstock?", a: ["Adult fish selected for breeding", "Fish food pellets", "A type of filter"], correct: 0, why: "Broodstock are fish kept for reproduction." },
+      { q: "What is the young stage of a fish called after hatching?", a: ["Larva", "Broodstock", "Filter media"], correct: 0, why: "Many fish pass through a larval stage after hatching." },
+      { q: "Why do hatcheries provide suitable hiding or shelter areas when needed?", a: ["To support safety and reduce stress", "To stop all growth", "To change the species"], correct: 0, why: "Suitable environments can support welfare during rearing." },
+      { q: "What is an important daily hatchery task?", a: ["Monitoring fish health and water quality", "Ignoring feeding", "Turning off aeration"], correct: 0, why: "Regular monitoring helps detect problems early." },
+      { q: "What does selective breeding involve?", a: ["Choosing parents for inherited traits", "Collecting random rocks", "Changing water colour"], correct: 0, why: "Breeders select parent fish for traits that may be inherited." }
+    ],
+    medium: [
+      { q: "Why is record keeping important in a breeding programme?", a: ["It tracks parentage, spawning and outcomes", "It replaces water testing", "It guarantees every offspring is identical"], correct: 0, why: "Records help breeders monitor results and manage lineages." },
+      { q: "Why should breeders avoid selecting parents only for appearance?", a: ["Health, diversity and welfare also matter", "Colour is the only inherited trait", "Appearance guarantees disease resistance"], correct: 0, why: "Responsible breeding considers health and genetic diversity as well as appearance." },
+      { q: "What is one purpose of separating young fish by size when appropriate?", a: ["To reduce competition and uneven growth risks", "To make all fish the same age", "To eliminate water changes"], correct: 0, why: "Size grading can help manage competition and care." },
+      { q: "Why do larval fish often need carefully matched food size?", a: ["Their mouths and feeding abilities are small", "They cannot digest any food", "Food size changes their species"], correct: 0, why: "Appropriately sized food helps young fish feed successfully." },
+      { q: "What does maintaining genetic diversity help reduce?", a: ["Risks associated with excessive inbreeding", "The need for clean water", "The need to monitor health"], correct: 0, why: "Genetic diversity can help reduce some risks linked to inbreeding." }
+    ],
+    hard: [
+      { q: "A breeding line shows repeated deformities over generations. What should a responsible breeder review?", a: ["Parent selection, relatedness and husbandry records", "Only the market price", "The colour of the tank"], correct: 0, why: "Breeding history and husbandry should be reviewed to identify possible causes." },
+      { q: "Why is a controlled breeding trial more informative than changing many conditions at once?", a: ["It helps identify which factor may affect the outcome", "It guarantees a desired result", "It removes the need for replication"], correct: 0, why: "Changing one factor at a time where practical makes results easier to interpret." },
+      { q: "What is a key risk of repeatedly breeding closely related fish?", a: ["Inbreeding can increase expression of harmful inherited traits", "It guarantees stronger offspring", "It prevents all disease"], correct: 0, why: "Close inbreeding can increase the chance of harmful recessive traits." },
+      { q: "Why should hatchery survival rates be interpreted with care?", a: ["The starting conditions and measurement methods matter", "A percentage explains every welfare outcome", "Survival rates are never useful"], correct: 0, why: "Rates need context such as life stage, sample size and husbandry conditions." },
+      { q: "A hatchery reports rapid growth but no welfare indicators. What information is still needed?", a: ["Health, behaviour, mortality and water-quality information", "Only the fish's selling price", "Only the tank's decoration"], correct: 0, why: "Growth alone does not provide a complete picture of fish welfare." }
+    ]
+  }
+};
+
+const QUESTIONS = Object.fromEntries(
+  Object.keys(BASE_QUESTIONS).map(id => [
+    id,
+    {
+      easy: [...BASE_QUESTIONS[id], ...EXTRA_QUESTIONS[id].easy],
+      medium: EXTRA_QUESTIONS[id].medium,
+      hard: EXTRA_QUESTIONS[id].hard
+    }
+  ])
+);
+
+const DIFFICULTIES = [
+  { id: "easy", title: "Easy", count: 10, note: "Build your foundation", color: "green" },
+  { id: "medium", title: "Medium", count: 5, note: "Test your understanding", color: "gold" },
+  { id: "hard", title: "Hard", count: 5, note: "Take on the expert challenge", color: "violet" }
+];
+
+const PLAYER_ROLES = [
+  { id: "leader", title: "Team Leader", detail: "Coordinates the team and starts the mission." },
+  { id: "detective", title: "Fish Detective", detail: "Looks for clues about fish origin and identity." },
+  { id: "guardian", title: "Aquarium Guardian", detail: "Focuses on fish health, welfare and safe choices." },
+  { id: "researcher", title: "Researcher", detail: "Checks evidence about breeding and conservation." }
+];
+
+
+function makeCode() { return Math.random().toString(36).slice(2, 8).toUpperCase(); }
+
+export default function App() {
+  const [page, setPage] = useState("home");
+  const [nickname, setNickname] = useState("");
+  const [mode, setMode] = useState("detective");
+  const [difficulty, setDifficulty] = useState("easy");
+  const [selectedRole, setSelectedRole] = useState("leader");
+  const [index, setIndex] = useState(0);
+  const [score, setScore] = useState(0);
+  const [streak, setStreak] = useState(0);
+  const [chosen, setChosen] = useState(null);
+  const [finished, setFinished] = useState(false);
+  const [roomCode, setRoomCode] = useState("");
+  const [room, setRoom] = useState(null);
+  const [playerId, setPlayerId] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const questions = QUESTIONS[mode]?.[difficulty] || QUESTIONS.detective.easy;
+  const question = questions[index];
+  const playerName = nickname.trim() || "Aqua Explorer";
+
+  useEffect(() => {
+    if (!roomCode || !db) return;
+    const unsub = onValue(ref(db, `aquaQuestNew/rooms/${roomCode}`), snap => setRoom(snap.val()));
+    return () => unsub();
+  }, [roomCode]);
+
+  async function createRoom() {
+    if (!nickname.trim()) { setNotice("Please enter your nickname first."); return; }
+    if (!firebaseReady) { setNotice("To enable online rooms, copy your existing .env file into this new project folder."); return; }
+    setBusy(true);
+    try {
+      const uid = await getPlayerId();
+      const code = makeCode();
+      await set(ref(db, `aquaQuestNew/rooms/${code}`), {
+        code, status: "lobby", createdAt: Date.now(),
+        players: { [uid]: { name: playerName, role: "leader", score: 0, joinedAt: Date.now() } },
+        difficulty: "easy"
+      });
+      setPlayerId(uid); setRoomCode(code); setNotice(""); setPage("lobby");
+    } catch (e) { setNotice(e.message); }
+    setBusy(false);
+  }
+
+  async function joinRoom() {
+    if (!nickname.trim()) { setNotice("Please enter your nickname first."); return; }
+    const code = roomCode.trim().toUpperCase();
+    if (!code) { setNotice("Enter the room code."); return; }
+    if (!firebaseReady) { setNotice("Online rooms need your Firebase settings copied into this project."); return; }
+    setBusy(true);
+    try {
+      const uid = await getPlayerId();
+      const roomRef = ref(db, `aquaQuestNew/rooms/${code}`);
+      const snap = await get(roomRef);
+      if (!snap.exists()) throw new Error("Room not found. Check the code.");
+      const data = snap.val();
+      if (data.status !== "lobby") throw new Error("This room has already started.");
+      if (Object.keys(data.players || {}).length >= 4 && !data.players?.[uid]) throw new Error("This room is full (4 players maximum).");
+      await set(ref(db, `aquaQuestNew/rooms/${code}/players/${uid}`), { name: playerName, role: "detective", score: 0, joinedAt: Date.now() });
+      setSelectedRole("detective");
+      setPlayerId(uid); setRoomCode(code); setNotice(""); setPage("lobby");
+    } catch (e) { setNotice(e.message); }
+    setBusy(false);
+  }
+
+  async function startGame() {
+    if (db && roomCode) await update(ref(db, `aquaQuestNew/rooms/${roomCode}`), { status: "playing", mode, difficulty });
+    startMode(mode, difficulty);
+  }
+
+  function startMode(id, level = difficulty) {
+    setMode(id); setDifficulty(level); setIndex(0); setScore(0); setStreak(0); setChosen(null); setFinished(false); setPage("game");
+  }
+
+  async function chooseRole(roleId) {
+    const taken = Object.entries(room?.players || {}).some(([id, player]) => id !== playerId && player.role === roleId);
+    if (taken) { setNotice("That role is already taken. Please choose another role."); return; }
+    setSelectedRole(roleId);
+    setNotice("");
+    if (db && roomCode && playerId) {
+      await update(ref(db, `aquaQuestNew/rooms/${roomCode}/players/${playerId}`), { role: roleId });
+    }
+  }
+
+  useEffect(() => {
+    if (page === "lobby" && room?.status === "playing") {
+      startMode(room.mode || "detective", room.difficulty || "easy");
+    }
+  }, [room?.status, room?.mode, room?.difficulty, page]);
+
+  async function answer(i) {
+    if (chosen !== null) return;
+    setChosen(i);
+    const correct = i === question.correct;
+    const newScore = score + (correct ? 100 + streak * 20 : 0);
+    const newStreak = correct ? streak + 1 : 0;
+    setScore(newScore); setStreak(newStreak);
+    if (db && roomCode && playerId) {
+      update(ref(db, `aquaQuestNew/rooms/${roomCode}/players/${playerId}`), { score: newScore, name: playerName }).catch(() => {});
+    }
+  }
+
+  function nextQuestion() {
+    if (index + 1 >= questions.length) { setFinished(true); setPage("result"); }
+    else { setIndex(index + 1); setChosen(null); }
+  }
+
+  function resetHome() {
+    setPage("home"); setRoomCode(""); setRoom(null); setNotice(""); setChosen(null);
+  }
+
+  const sortedPlayers = useMemo(() => Object.values(room?.players || {}).sort((a,b) => (b.score || 0) - (a.score || 0)), [room]);
+
+  return <div className="app-shell">
+    <header className="topbar">
+      <button className="brand" onClick={resetHome}><span className="brand-mark"><Fish size={25}/></span><span>AQUA <b>QUEST</b><small>ORNAMENTAL FISH ADVENTURE</small></span></button>
+      <div className="top-actions"><span className="theme-pill"><Waves size={15}/> WILD-CAUGHT vs CAPTIVE-BRED</span><button className="icon-button" title="Leaderboard" onClick={() => setPage("leaderboard")}><Trophy/></button></div>
+    </header>
+
+    {page === "home" && <main className="home-layout">
+      <section className="hero">
+        <div className="eyebrow"><Sparkles size={15}/> THE ORNAMENTAL FISH ADVENTURE</div>
+        <h1>Discover the fish.<br/><em>Protect their future.</em></h1>
+        <p>Explore the differences between wild-caught and captive-bred ornamental fish through interactive missions and friendly challenges.</p>
+        <div className="stats"><span><Clock3/> 5 questions per mission</span><span><Users/> 2–4 players online</span><span><Trophy/> Earn points & streaks</span></div>
+      </section>
+
+      <div className="home-panels">
+        <section className="entry-card">
+          <div className="card-kicker">01 / PLAYER ENTRY</div>
+          <h2>Enter the quest</h2>
+          <p>Choose a nickname to begin your underwater adventure.</p>
+          <input value={nickname} onChange={e => setNickname(e.target.value)} placeholder="Your nickname..." maxLength={18}/>
+          <button className="primary-button" onClick={() => nickname.trim() ? setPage("modes") : setNotice("Please enter your nickname first.")}>Explore game modes <span>→</span></button>
+          <div className="split"><span/> OR <span/></div>
+          <div className="room-actions">
+            <button className="secondary-button" disabled={busy} onClick={createRoom}><Plus size={18}/> Create online room</button>
+            <div className="join-row"><input value={roomCode} onChange={e => setRoomCode(e.target.value)} placeholder="6-digit room code" maxLength={6}/><button onClick={joinRoom} disabled={busy}><LogIn size={17}/> Join</button></div>
+          </div>
+          {notice && <div className="notice">{notice}</div>}
+          <small className="muted">{firebaseReady ? "Online multiplayer is configured." : "Solo game works now. Online rooms activate after Firebase setup."}</small>
+        </section>
+
+        <section className="group-card">
+          <div className="card-kicker">OUR TEAM / GROUP 1</div>
+          <h2>SQ33303 Ornamental Culture</h2>
+          <p className="group-intro">Wild-Caught vs Captive-Bred Ornamental Fish</p>
+          <div className="group-member"><span>01</span><b>Mohd Aqiel Asyhraf</b><small>YS23210005</small></div>
+          <div className="group-member"><span>02</span><b>Liyana Farina Mohammed</b><small>YS23210008</small></div>
+          <div className="group-member"><span>03</span><b>Jeremy Smith Yunsai</b><small>YS23210015</small></div>
+          <div className="group-member"><span>04</span><b>Mohammad Fazree Roslee</b><small>YS23210018</small></div>
+          <div className="group-foot">LEARN · EXPLORE · PROTECT AQUATIC LIFE</div>
+        </section>
+      </div>
+
+      <section className="feature-card">
+        <div className="fish-illustration"><div className="bubble b1"/><div className="bubble b2"/><div className="big-fish">🐠</div><div className="small-fish">🐟</div></div>
+        <div className="feature-caption">EXPLORE · LEARN · COMPETE</div>
+        <div className="compare"><div><span>🌊</span><b>WILD-CAUGHT</b><small>Collected from natural habitats</small></div><div className="vs">VS</div><div><span>🫧</span><b>CAPTIVE-BRED</b><small>Born and raised under human care</small></div></div>
+      </section>
+    </main>}
+
+    {page === "modes" && <main className="content-page">
+      <button className="back-button" onClick={() => setPage("home")}><ArrowLeft size={17}/> Back home</button>
+      <div className="section-heading"><div className="eyebrow">02 / CHOOSE YOUR MISSION</div><h1>Ready, {playerName}?</h1><p>Choose a game mode and collect knowledge points.</p></div>
+      <div className="mode-grid">{MODES.map(m => { const Icon = m.icon; return <button className={`mode-card ${m.color}`} key={m.id} onClick={() => { setMode(m.id); setPage("difficulty"); }}><div className="mode-icon"><Icon size={30}/></div><span className="mode-tag">{m.tag}</span><h3>{m.title}</h3><p>{m.subtitle}</p><span className="play-link">Play mission <b>→</b></span></button>; })}</div>
+    </main>}
+
+    {page === "difficulty" && <main className="content-page">
+      <button className="back-button" onClick={() => setPage("modes")}><ArrowLeft size={17}/> Back to game modes</button>
+      <div className="section-heading"><div className="eyebrow">03 / CHOOSE DIFFICULTY</div><h1>{MODES.find(m=>m.id===mode)?.title}</h1><p>Choose your level. Each level has its own set of questions.</p></div>
+      <div className="mode-grid difficulty-grid">{DIFFICULTIES.map(level => <button className={`mode-card ${level.color}`} key={level.id} onClick={() => startMode(mode, level.id)}><span className="mode-tag">{level.count} QUESTIONS</span><h3>{level.title}</h3><p>{level.note}</p><span className="play-link">Start level <b>→</b></span></button>)}</div>
+    </main>}
+
+    {page === "lobby" && <main className="content-page narrow">
+      <div className="eyebrow">ONLINE MULTIPLAYER ROOM</div><h1>Waiting for explorers</h1><p>Share this code with your friends. Choose a unique role, then the host can start a team mission. Up to 4 players can join.</p>
+      <div className="code-panel"><small>YOUR ROOM CODE</small><strong>{roomCode}</strong><button onClick={() => navigator.clipboard?.writeText(roomCode)}><Copy size={16}/> Copy code</button></div>
+      <section className="room-role-panel">
+        <div className="card-kicker">YOUR MISSION ROLE</div>
+        <p>Choose a role for your team. Each player should take a different role.</p>
+        <div className="role-grid">{PLAYER_ROLES.map(role => <button key={role.id} className={`role-option ${selectedRole===role.id ? "selected" : ""}`} onClick={() => chooseRole(role.id)} disabled={Object.entries(room?.players || {}).some(([id, player]) => id !== playerId && player.role === role.id)}><b>{role.title}</b><small>{role.detail}</small></button>)}</div>
+      </section>
+      <div className="player-list">{sortedPlayers.map((p,i) => <div className="player-row" key={i}><span className="avatar">{p.name?.slice(0,1)?.toUpperCase()}</span><b>{p.name}</b><span>{PLAYER_ROLES.find(r=>r.id===p.role)?.title || (i===0 ? "Room host" : "Choosing role")}</span></div>)}</div>
+      <label className="room-difficulty-label">Team mission
+        <select value={room?.mode || mode} onChange={e => { setMode(e.target.value); if (db && roomCode) update(ref(db, `aquaQuestNew/rooms/${roomCode}`), { mode: e.target.value }); }}>
+          {MODES.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+        </select>
+      </label>
+      <label className="room-difficulty-label">Mission difficulty
+        <select value={difficulty} onChange={e => { setDifficulty(e.target.value); if (db && roomCode) update(ref(db, `aquaQuestNew/rooms/${roomCode}`), { difficulty: e.target.value }); }}>
+          {DIFFICULTIES.map(level => <option key={level.id} value={level.id}>{level.title} · {level.count} questions</option>)}
+        </select>
+      </label>
+      <button className="primary-button" onClick={() => startGame()}><Fish size={18}/> Start team mission</button>
+      <button className="back-button centered" onClick={resetHome}>Leave room</button>
+    </main>}
+
+    {page === "game" && question && <main className="game-page">
+      <div className="game-top"><button className="back-button" onClick={() => setPage("modes")}><ArrowLeft size={17}/> Exit mission</button><div className="progress-label">{difficulty.toUpperCase()} · QUESTION {index+1} / {questions.length}</div><div className="score-chip"><Trophy size={16}/> {score} PTS</div></div>
+      <div className="progress-track"><div style={{width: `${((index+1)/questions.length)*100}%`}}/></div>
+      <div className="question-card"><div className="question-icon">{mode === "rescue" ? "🌿" : mode === "lab" ? "🧬" : mode === "master" ? "🏆" : "🔎"}</div><div className="eyebrow">{MODES.find(m=>m.id===mode)?.title}</div><h2>{question.q}</h2>
+        <div className="answer-list">{question.a.map((a,i) => <button key={i} disabled={chosen!==null} className={`answer-option ${chosen===i ? (i===question.correct ? "correct" : "wrong") : chosen!==null && i===question.correct ? "reveal" : ""}`} onClick={() => answer(i)}><span className="answer-letter">{String.fromCharCode(65+i)}</span>{a}{chosen===i && (i===question.correct ? <CheckCircle2/> : "✕")}</button>)}</div>
+        {chosen!==null && <div className={`explanation ${chosen===question.correct ? "good" : "try-again"}`}><b>{chosen===question.correct ? "Correct! + points" : "Good try — learn this clue"}</b><p>{question.why}</p><button onClick={nextQuestion}>{index+1===questions.length ? "See results" : "Next question"} →</button></div>}
+      </div>
+    </main>}
+
+    {page === "result" && <main className="content-page narrow result-page"><div className="result-medal">🏆</div><div className="eyebrow">MISSION COMPLETE</div><h1>Great exploring, {playerName}!</h1><div className="result-score">{score}<small>POINTS</small></div><p>You completed the {difficulty} {MODES.find(m=>m.id===mode)?.title} mission.</p><div className="result-stats"><div><b>{questions.length}</b><small>Questions</small></div><div><b>{score/100}</b><small>Correct answers (score units)</small></div><div><b>{streak}</b><small>Final streak</small></div></div><button className="primary-button" onClick={() => startMode(mode)}><RotateCcw size={17}/> Play again</button><button className="secondary-button" onClick={() => setPage("modes")}>Choose another mode</button><button className="back-button centered" onClick={resetHome}>Back to home</button></main>}
+
+    {page === "leaderboard" && <main className="content-page narrow"><button className="back-button" onClick={resetHome}><ArrowLeft size={17}/> Back home</button><div className="eyebrow">AQUA QUEST RANKINGS</div><h1><Crown size={30}/> Leaderboard</h1><p>Scores from your current online room appear in the room lobby.</p><div className="leader-empty"><Trophy size={42}/><b>Your leaderboard starts here</b><span>Play a mission to earn points and build your record.</span></div></main>}
+
+    <footer><span>© AQUA QUEST · SQ33303 ORNAMENTAL CULTURE</span><span>LEARN RESPONSIBLE ORNAMENTAL FISH KEEPING</span></footer>
+  </div>;
+}
