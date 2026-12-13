@@ -569,3 +569,73 @@ footer{position:relative;z-index:1;border-top:1px solid #ffffff18;padding:20px 0
   color: #8be8e0 !important;
   -webkit-text-fill-color: #8be8e0 !important;
 }
+
+
+/* AQUA QUEST — clearer, calmer team scene header */
+.team-scene-hero {
+  padding: 26px 30px;
+  color: #f4fbff !important;
+  background:
+    radial-gradient(circle at 88% 8%, rgba(49, 211, 207, .16), transparent 32%),
+    linear-gradient(135deg, #07324b 0%, #084b63 58%, #0b5968 100%) !important;
+  border: 1px solid rgba(133, 226, 230, .28);
+  box-shadow: 0 16px 38px rgba(0, 18, 32, .28);
+}
+
+.team-scene-art {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 18px;
+  min-height: 76px;
+  padding: 0 0 14px;
+  font-size: clamp(40px, 6vw, 64px);
+  line-height: 1.1;
+  letter-spacing: 2px;
+}
+
+.team-scene-hero .eyebrow,
+.team-scene-hero .team-scene-kicker {
+  color: #78f0dc !important;
+  -webkit-text-fill-color: #78f0dc !important;
+}
+
+.team-scene-hero h1,
+.team-scene-hero h2,
+.team-scene-hero h3 {
+  color: #f4fbff !important;
+  -webkit-text-fill-color: #f4fbff !important;
+  text-shadow: none !important;
+}
+
+.team-scene-hero p {
+  max-width: 700px;
+  color: #d5eaf1 !important;
+  -webkit-text-fill-color: #d5eaf1 !important;
+  line-height: 1.7;
+  font-size: 15px;
+  text-shadow: none !important;
+}
+
+@media (max-width: 650px) {
+  .team-scene-hero {
+    padding: 20px;
+    border-radius: 19px;
+  }
+
+  .team-scene-art {
+    min-height: 58px;
+    gap: 12px;
+    padding-bottom: 12px;
+    font-size: clamp(34px, 10vw, 48px);
+  }
+
+  .team-scene-hero h1 {
+    font-size: clamp(28px, 8vw, 38px);
+    line-height: 1.12;
+  }
+
+  .team-scene-hero p {
+    font-size: 14px;
+  }
+}
