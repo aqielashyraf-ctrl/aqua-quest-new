@@ -507,7 +507,6 @@ export default function App() {
           <small className="muted">{firebaseReady ? "Online multiplayer is ready." : "Online multiplayer requires Firebase configuration."}</small>
         </section>
       </div>
-      {notice && <div className="notice home-notice">{notice}</div>}
 
       <section className="group-card home-group-card">
         <div className="card-kicker">OUR TEAM / GROUP 1</div>
@@ -593,7 +592,6 @@ export default function App() {
       {room?.hostId === playerId && <button className="primary-button" onClick={advanceTeamScene} disabled={Object.keys(currentTeamProgress).length < Object.keys(room?.players || {}).length}>
         {currentSceneIndex === TEAM_SCENES.length - 1 ? "Complete team adventure" : "Continue to next scene"} →
       </button>}
-      {notice && <div className="notice">{notice}</div>}
       <button className="back-button centered" onClick={leaveMultiplayer}>Leave mission</button>
     </main>}
 
@@ -642,6 +640,52 @@ export default function App() {
     {page === "result" && <main className="content-page narrow result-page"><div className="result-medal">🏆</div><div className="eyebrow">MISSION COMPLETE</div><h1>Great exploring, {playerName}!</h1><div className="result-score">{score}<small>POINTS</small></div><p>You completed the {difficulty} {MODES.find(m=>m.id===mode)?.title} mission.</p><div className="result-stats"><div><b>{questions.length}</b><small>Questions</small></div><div><b>{score/100}</b><small>Correct answers (score units)</small></div><div><b>{streak}</b><small>Final streak</small></div></div><button className="primary-button" onClick={() => startMode(mode)}><RotateCcw size={17}/> Play again</button><button className="secondary-button" onClick={() => setPage("modes")}>Choose another mode</button><button className="back-button centered" onClick={resetHome}>Back to home</button></main>}
 
     {page === "leaderboard" && <main className="content-page narrow"><button className="back-button" onClick={resetHome}><ArrowLeft size={17}/> Back home</button><div className="eyebrow">AQUA QUEST RANKINGS</div><h1><Crown size={30}/> Leaderboard</h1><p>Scores from your current online room appear in the room lobby.</p><div className="leader-empty"><Trophy size={42}/><b>Your leaderboard starts here</b><span>Play a mission to earn points and build your record.</span></div></main>}
+
+    {notice && <div
+      role="presentation"
+      onClick={() => setNotice("")}
+      style={{
+        position: "fixed", inset: 0, zIndex: 9999,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        padding: "20px", background: "rgba(3, 18, 31, 0.72)",
+        backdropFilter: "blur(5px)"
+      }}
+    >
+      <section
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="notice-dialog-title"
+        aria-describedby="notice-dialog-message"
+        onClick={event => event.stopPropagation()}
+        style={{
+          width: "100%", maxWidth: "440px", boxSizing: "border-box",
+          padding: "30px 26px 26px", borderRadius: "24px",
+          background: "#ffffff", color: "#123047", textAlign: "center",
+          boxShadow: "0 24px 80px rgba(0,0,0,0.35)",
+          border: "1px solid rgba(255,255,255,0.7)"
+        }}
+      >
+        <div aria-hidden="true" style={{ fontSize: "38px", lineHeight: 1, marginBottom: "14px" }}>⚠️</div>
+        <h2 id="notice-dialog-title" style={{ margin: "0 0 10px", fontSize: "22px", lineHeight: 1.3, color: "#123047" }}>
+          Please check this
+        </h2>
+        <p id="notice-dialog-message" style={{ margin: "0 0 24px", fontSize: "16px", lineHeight: 1.6, color: "#456174", overflowWrap: "anywhere" }}>
+          {notice}
+        </p>
+        <button
+          type="button"
+          autoFocus
+          onClick={() => setNotice("")}
+          style={{
+            border: 0, borderRadius: "12px", padding: "13px 30px",
+            minWidth: "130px", background: "#079b91", color: "#ffffff",
+            fontSize: "15px", fontWeight: 700, cursor: "pointer"
+          }}
+        >
+          OK, CLOSE
+        </button>
+      </section>
+    </div>}
 
     <footer><span>© AQUA QUEST · SQ33303 ORNAMENTAL CULTURE</span><span>LEARN RESPONSIBLE ORNAMENTAL FISH KEEPING</span></footer>
   </div>;
