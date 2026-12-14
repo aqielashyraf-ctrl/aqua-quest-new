@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Fish, Waves, Trophy, Users, Leaf, FlaskConical, Search, Volume2, ArrowLeft, RotateCcw, Sparkles, ShieldCheck, Clock3, Crown, Copy, LogIn, Plus, CheckCircle2 } from "lucide-react";
 import { db, firebaseReady, getPlayerId } from "./firebase";
-import { ref, get, set, update, onValue } from "firebase/database";
+import { ref, get, set, update, onValue, runTransaction } from "firebase/database";
 
 const MODES = [
   { id: "detective", title: "Fish Detective", subtitle: "Spot the clues. Identify the fish.", icon: Search, color: "violet", tag: "IDENTIFY" },
@@ -230,6 +230,17 @@ const ROLE_EMOJI = { leader: "🧭", detective: "🔎", guardian: "🛟", resear
 
 function makeCode() { return Math.random().toString(36).slice(2, 8).toUpperCase(); }
 
+function shuffleQuestionAnswers(sourceQuestions) {
+  return sourceQuestions.map(question => {
+    const answers = question.a.map((text, originalIndex) => ({ text, originalIndex }));
+    for (let i = answers.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [answers[i], answers[j]] = [answers[j], answers[i]];
+    }
+    return { ...question, a: answers.map(item => item.text), correct: answers.findIndex(item => item.originalIndex === question.correct) };
+  });
+}
+
 export default function App() {
   const [page, setPage] = useState("home");
   const [nickname, setNickname] = useState("");
@@ -249,10 +260,34 @@ export default function App() {
   const [teamChoice, setTeamChoice] = useState(null);
   const [teamFeedback, setTeamFeedback] = useState(false);
   const [storyOutcome, setStoryOutcome] = useState(null);
+  const [playQuestions, setPlayQuestions] = useState([]);
+  const [soloMissionId, setSoloMissionId] = useState("");
+  const [leaderboardType, setLeaderboardType] = useState("solo");
+  const [soloLeaderboard, setSoloLeaderboard] = useState([]);
+  const [multiLeaderboard, setMultiLeaderboard] = useState([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
 
-  const questions = QUESTIONS[mode]?.[difficulty] || QUESTIONS.detective.easy;
+  const questions = playQuestions.length ? playQuestions : (QUESTIONS[mode]?.[difficulty] || QUESTIONS.detective.easy);
   const question = questions[index];
   const playerName = nickname.trim() || "Aqua Explorer";
+
+  useEffect(() => {
+    if (page !== "leaderboard" || !db) return;
+    setLeaderboardLoading(true);
+    const soloUnsub = onValue(ref(db, "aquaQuestNew/leaderboards/solo"), snap => {
+      const rows = Object.entries(snap.val() || {}).map(([id, value]) => ({ id, ...value }));
+      rows.sort((a, b) => (b.totalPoints || 0) - (a.totalPoints || 0));
+      setSoloLeaderboard(rows);
+      setLeaderboardLoading(false);
+    }, () => setLeaderboardLoading(false));
+    const multiUnsub = onValue(ref(db, "aquaQuestNew/leaderboards/multiplayer"), snap => {
+      const rows = Object.entries(snap.val() || {}).map(([id, value]) => ({ id, ...value }));
+      rows.sort((a, b) => (b.totalPoints || 0) - (a.totalPoints || 0));
+      setMultiLeaderboard(rows);
+      setLeaderboardLoading(false);
+    }, () => setLeaderboardLoading(false));
+    return () => { soloUnsub(); multiUnsub(); };
+  }, [page]);
 
   useEffect(() => {
     if (!roomCode || !db) return;
@@ -319,8 +354,35 @@ export default function App() {
     await update(ref(db, `aquaQuestNew/rooms/${roomCode}`), { status: "playing", mode, difficulty, sceneIndex: 0, teamProgress: {} });
   }
 
-  function startMode(id, level = difficulty) {
-    setMode(id); setDifficulty(level); setIndex(0); setScore(0); setStreak(0); setChosen(null); setFinished(false); setPage("game");
+  async function startMode(id, level = difficulty) {
+    setMode(id); setDifficulty(level); setIndex(0); setScore(0); setStreak(0); setChosen(null); setFinished(false);
+    const source = QUESTIONS[id]?.[level] || QUESTIONS.detective.easy;
+    setPlayQuestions(shuffleQuestionAnswers(source));
+    setSoloMissionId(`${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    try {
+      if (firebaseReady) setPlayerId(await getPlayerId());
+    } catch (e) { setNotice(`Could not connect your player account: ${e.message}`); }
+    setPage("game");
+  }
+
+  async function saveSoloMission(finalScore) {
+    if (!firebaseReady || !db || !soloMissionId) return;
+    try {
+      const uid = playerId || await getPlayerId();
+      setPlayerId(uid);
+      const playerRef = ref(db, `aquaQuestNew/leaderboards/solo/${uid}`);
+      await runTransaction(playerRef, current => {
+        const data = current || { name: playerName, totalPoints: 0, missions: {} };
+        data.missions = data.missions || {};
+        if (data.missions[soloMissionId]) return data;
+        data.name = playerName;
+        data.totalPoints = (data.totalPoints || 0) + finalScore;
+        data.missions[soloMissionId] = { points: finalScore, mode, difficulty, completedAt: Date.now() };
+        return data;
+      });
+    } catch (e) {
+      setNotice(`Your mission finished, but its solo score could not be saved: ${e.message}`);
+    }
   }
 
   async function chooseRole(roleId) {
@@ -412,6 +474,19 @@ export default function App() {
   async function continueAfterStory() {
     if (!room || room.hostId !== playerId) return;
     if (currentSceneIndex + 1 >= TEAM_SCENES.length) {
+      const entries = Object.entries(room.players || {});
+      await Promise.all(entries.map(async ([uid, player]) => {
+        const playerRef = ref(db, `aquaQuestNew/leaderboards/multiplayer/${uid}`);
+        await runTransaction(playerRef, current => {
+          const data = current || { name: player.name || "Aqua Explorer", totalPoints: 0, rooms: {} };
+          data.rooms = data.rooms || {};
+          if (data.rooms[roomCode] !== undefined) return data;
+          data.name = player.name || data.name || "Aqua Explorer";
+          data.totalPoints = (data.totalPoints || 0) + (player.score || 0);
+          data.rooms[roomCode] = { points: player.score || 0, completedAt: Date.now() };
+          return data;
+        });
+      }));
       await update(ref(db, `aquaQuestNew/rooms/${roomCode}`), { status: "complete" });
     } else {
       await update(ref(db, `aquaQuestNew/rooms/${roomCode}`), {
@@ -456,7 +531,7 @@ export default function App() {
   }
 
   function nextQuestion() {
-    if (index + 1 >= questions.length) { setFinished(true); setPage("result"); }
+    if (index + 1 >= questions.length) { setFinished(true); setPage("result"); saveSoloMission(score); }
     else { setIndex(index + 1); setChosen(null); }
   }
 
@@ -639,7 +714,26 @@ export default function App() {
 
     {page === "result" && <main className="content-page narrow result-page"><div className="result-medal">🏆</div><div className="eyebrow">MISSION COMPLETE</div><h1>Great exploring, {playerName}!</h1><div className="result-score">{score}<small>POINTS</small></div><p>You completed the {difficulty} {MODES.find(m=>m.id===mode)?.title} mission.</p><div className="result-stats"><div><b>{questions.length}</b><small>Questions</small></div><div><b>{score/100}</b><small>Correct answers (score units)</small></div><div><b>{streak}</b><small>Final streak</small></div></div><button className="primary-button" onClick={() => startMode(mode)}><RotateCcw size={17}/> Play again</button><button className="secondary-button" onClick={() => setPage("modes")}>Choose another mode</button><button className="back-button centered" onClick={resetHome}>Back to home</button></main>}
 
-    {page === "leaderboard" && <main className="content-page narrow"><button className="back-button" onClick={resetHome}><ArrowLeft size={17}/> Back home</button><div className="eyebrow">AQUA QUEST RANKINGS</div><h1><Crown size={30}/> Leaderboard</h1><p>Scores from your current online room appear in the room lobby.</p><div className="leader-empty"><Trophy size={42}/><b>Your leaderboard starts here</b><span>Play a mission to earn points and build your record.</span></div></main>}
+    {page === "leaderboard" && <main className="content-page narrow">
+      <button className="back-button" onClick={resetHome}><ArrowLeft size={17}/> Back home</button>
+      <div className="eyebrow">AQUA QUEST RANKINGS</div><h1><Crown size={30}/> Leaderboard</h1>
+      <p>Solo and multiplayer scores are ranked separately.</p>
+      <div className="leaderboard-tabs" style={{ display: "flex", gap: 10, margin: "22px 0" }}>
+        <button className={leaderboardType === "solo" ? "primary-button" : "secondary-button"} onClick={() => setLeaderboardType("solo")}>Solo leaderboard</button>
+        <button className={leaderboardType === "multiplayer" ? "primary-button" : "secondary-button"} onClick={() => setLeaderboardType("multiplayer")}>Multiplayer leaderboard</button>
+      </div>
+      {leaderboardLoading && <p className="muted">Loading leaderboard…</p>}
+      {(() => {
+        const rows = leaderboardType === "solo" ? soloLeaderboard : multiLeaderboard;
+        return rows.length ? <section className="team-progress-panel">
+          <div className="card-kicker">{leaderboardType === "solo" ? "TOTAL SOLO POINTS · ALL FOUR MODES" : "TOTAL MULTIPLAYER POINTS · TEAM MISSIONS"}</div>
+          {rows.map((entry, i) => <div className="team-progress-person" key={entry.id} style={{ padding: "12px 0" }}>
+            <span>{i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : `${i + 1}.`}</span>
+            <b>{entry.name || "Aqua Explorer"}</b><small>{(entry.totalPoints || 0).toLocaleString()} points</small>
+          </div>)}
+        </section> : !leaderboardLoading ? <div className="leader-empty"><Trophy size={42}/><b>No scores yet</b><span>{leaderboardType === "solo" ? "Complete a solo mission to appear here." : "Complete a multiplayer team adventure to appear here."}</span></div> : null;
+      })()}
+    </main>}
 
     {notice && <div
       role="presentation"
