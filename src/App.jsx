@@ -427,11 +427,39 @@ export default function App() {
   const currentTeamProgress = room?.teamProgress?.[currentSceneIndex] || {};
   const myTeamProgress = currentTeamProgress?.[playerId];
 
+  function playAnswerSound(isCorrect) {
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      const audio = new AudioContextClass();
+      const now = audio.currentTime;
+      const notes = isCorrect ? [660, 880] : [220];
+      notes.forEach((frequency, index) => {
+        const oscillator = audio.createOscillator();
+        const gain = audio.createGain();
+        const start = now + index * (isCorrect ? 0.12 : 0);
+        oscillator.type = isCorrect ? "sine" : "triangle";
+        oscillator.frequency.setValueAtTime(frequency, start);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + (isCorrect ? 0.16 : 0.22));
+        oscillator.connect(gain);
+        gain.connect(audio.destination);
+        oscillator.start(start);
+        oscillator.stop(start + (isCorrect ? 0.18 : 0.24));
+      });
+      window.setTimeout(() => audio.close().catch(() => {}), 700);
+    } catch (error) {
+      // Audio is optional; answering should still work if sound is unavailable.
+    }
+  }
+
   async function submitTeamAnswer(choiceIndex) {
     if (myTeamProgress || teamChoice !== null || !roleTask) return;
     setTeamChoice(choiceIndex);
     setTeamFeedback(true);
     const correct = choiceIndex === roleTask.correct;
+    playAnswerSound(correct);
     const oldScore = room?.players?.[playerId]?.score || 0;
     await update(ref(db, `aquaQuestNew/rooms/${roomCode}/players/${playerId}`), {
       score: oldScore + (correct ? 100 : 0)
@@ -522,6 +550,7 @@ export default function App() {
     if (chosen !== null) return;
     setChosen(i);
     const correct = i === question.correct;
+    playAnswerSound(correct);
     const newScore = score + (correct ? 100 + streak * 20 : 0);
     const newStreak = correct ? streak + 1 : 0;
     setScore(newScore); setStreak(newStreak);
